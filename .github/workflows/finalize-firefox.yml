@@ -1,0 +1,59 @@
+name: finalize-firefox
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Released version whose Firefox .xpi is now signed on AMO (e.g. 0.1.2)
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - run: npm ci
+
+      - name: Download signed xpi from AMO
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          VERSION: ${{ inputs.version }}
+          OUT: meet-next-arrival-ext-${{ inputs.version }}.xpi
+        run: node scripts/amo-download.mjs
+
+      - name: Attach xpi to release and publish updates.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ inputs.version }}"
+          gh release upload "v$VERSION" "meet-next-arrival-ext-$VERSION.xpi" --clobber
+          node scripts/make-updates-json.mjs --version "$VERSION" --out docs/updates.json
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin main
+          git add docs/updates.json
+          git commit -m "chore: updates.json for v$VERSION (finalized)"
+          git push
+
+      - name: Notify Slack
+        if: success()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          VERSION="${{ inputs.version }}"
+          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/v$VERSION"
+          TEXT=$(printf '*Meet Next Arrival v%s* — ✅ Firefox signé, auto-update live\n• Release: %s' "$VERSION" "$RELEASE_URL")
+          jq -n --arg t "$TEXT" '{text: $t}' | \
+            curl -sS -X POST -H 'Content-type: application/json' --data @- "$SLACK_WEBHOOK_URL"
