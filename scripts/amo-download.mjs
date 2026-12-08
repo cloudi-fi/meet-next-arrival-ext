@@ -13,19 +13,40 @@ export function buildJwt(issuer, secret, now = Math.floor(Date.now() / 1000)) {
   return `${data}.${sig}`;
 }
 
-async function fetchSignedXpi(issuer, secret, version, out) {
-  const auth = () => ({ Authorization: `JWT ${buildJwt(issuer, secret)}` });
-  const url =
-    `https://addons.mozilla.org/api/v5/addons/addon/${encodeURIComponent(GECKO_ID)}` +
-    `/versions/?filter=all_with_unlisted`;
-  const res = await fetch(url, { headers: auth() });
-  if (!res.ok) throw new Error(`AMO versions query failed: ${res.status} ${res.statusText}`);
-  const { results } = await res.json();
+// Accept the file as soon as AMO exposes a download url: for unlisted add-ons
+// the signed file's status is not necessarily "public", so gating on status
+// would wrongly reject a genuinely signed version.
+export function findSignedFile(results, version) {
   const v = (results || []).find((r) => r.version === version);
   if (!v) throw new Error(`Version ${version} not found on AMO for ${GECKO_ID}`);
   const file = v.file || (v.files && v.files[0]);
-  if (!file || !file.url || (file.status && file.status !== 'public')) {
-    throw new Error(`Version ${version} is not signed yet (status: ${file?.status ?? 'unknown'})`);
+  if (!file || !file.url) {
+    throw new Error(
+      `Version ${version} is not signed yet (no download url; status: ${file?.status ?? 'unknown'})`,
+    );
+  }
+  return file;
+}
+
+async function fetchSignedXpi(issuer, secret, version, out) {
+  const auth = () => ({ Authorization: `JWT ${buildJwt(issuer, secret)}` });
+  let url =
+    `https://addons.mozilla.org/api/v5/addons/addon/${encodeURIComponent(GECKO_ID)}` +
+    `/versions/?filter=all_with_unlisted`;
+  let file = null;
+  while (url && !file) {
+    const res = await fetch(url, { headers: auth() });
+    if (!res.ok) throw new Error(`AMO versions query failed: ${res.status} ${res.statusText}`);
+    const page = await res.json();
+    try {
+      file = findSignedFile(page.results, version);
+    } catch (e) {
+      if (/not found/i.test(e.message) && page.next) {
+        url = page.next;
+        continue;
+      }
+      throw e;
+    }
   }
   const dl = await fetch(file.url, { headers: auth() });
   if (!dl.ok) throw new Error(`Download failed: ${dl.status} ${dl.statusText}`);

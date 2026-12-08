@@ -75,17 +75,21 @@ jobs:
             --artifacts-dir web-ext-artifacts > sign.log 2>&1
           CODE=$?
           cat sign.log
-          if [ "$CODE" -eq 0 ]; then
-            cp "$(ls web-ext-artifacts/*.xpi | head -n1)" "meet-next-arrival-ext-$VERSION.xpi"
+          XPI="$(ls web-ext-artifacts/*.xpi 2>/dev/null | head -n1)"
+          if [ "$CODE" -eq 0 ] && [ -n "$XPI" ]; then
+            cp "$XPI" "meet-next-arrival-ext-$VERSION.xpi"
             echo "ff_status=signed" >> "$GITHUB_OUTPUT"
-          elif grep -q "Approval: timeout" sign.log; then
-            echo "ff_status=review" >> "$GITHUB_OUTPUT"
-          else
+          elif grep -qiE 'api[- ]?key|api[- ]?secret|invalid|unauthoriz|forbidden|\b401\b|\b403\b|validation' sign.log; then
+            # Auth / validation = a real failure, not a review wait.
             echo "ff_status=failed" >> "$GITHUB_OUTPUT"
+          else
+            # Nonzero without a hard-fail marker (timeout / pending review) → cas B.
+            echo "ff_status=review" >> "$GITHUB_OUTPUT"
           fi
           exit 0
 
       - name: Attach Firefox xpi and publish updates.json
+        id: publish
         if: steps.sign.outputs.ff_status == 'signed'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -97,6 +101,7 @@ jobs:
           git add docs/updates.json
           git commit -m "chore: updates.json for v$VERSION"
           git push
+          echo "published=true" >> "$GITHUB_OUTPUT"
 
       - name: Notify Slack
         if: always() && steps.create.outcome == 'success'
@@ -106,7 +111,13 @@ jobs:
           VERSION="${{ steps.bump.outputs.version }}"
           RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/v$VERSION"
           case "${{ steps.sign.outputs.ff_status }}" in
-            signed) FF="✅ Firefox signé & auto-update live" ;;
+            signed)
+              if [ "${{ steps.publish.outputs.published }}" = "true" ]; then
+                FF="✅ Firefox signé & auto-update live"
+              else
+                FF="⚠️ Firefox signé mais publication updates.json à refaire (voir logs)"
+              fi
+              ;;
             review) FF="⏳ Firefox en revue AMO — lancer finalize-firefox quand approuvé" ;;
             *)      FF="❌ Signature Firefox échouée (voir logs) — Chrome est publié" ;;
           esac
