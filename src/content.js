@@ -11,9 +11,12 @@
 //    newcomer: the first one becomes NEXT, and each one becomes the new LAST.
 // 3. Meet re-creates tiles on layout changes, so badges are re-applied on every
 //    DOM mutation, keyed by participant ID (never by DOM element).
-// 4. Recorder/notetaker bots (Claap, etc.) are recognised by the name shown on
-//    their tile and never get a badge. The name can render after the tile, so
-//    NEXT/LAST are recomputed from the ordered arrival list whenever a bot is spotted.
+// 4. Some tiles are not people and never get a badge:
+//    - recorder/notetaker bots (Claap, etc.), recognised by the name on their tile;
+//    - screen-share tiles: Meet shows a presentation as its own tile with its own
+//      participant ID, labelled e.g. "Alice (Presentation)".
+//    That text can render after the tile, so NEXT/LAST are recomputed from the
+//    ordered arrival list whenever such a tile is spotted.
 // 5. State is kept in sessionStorage per meeting code, so a page reload
 //    does not lose it (cleared when the tab closes).
 
@@ -23,6 +26,9 @@ const BADGES_CLASS = 'meet-arrival-badges';
 const BADGE_CLASS = 'meet-arrival-badge';
 // Tile text matching this is a bot/recorder, not a person.
 const BOT_NAME_PATTERN = /\b(claap|notetaker|note taker|fireflies|otter\.ai|fathom|tl;?dv|read\.ai)\b/i;
+// Tile text matching this is a screen share (presentation), not a person.
+// Covers the main Meet UI languages; add yours if the label differs.
+const PRESENTATION_PATTERN = /\b(presentation|presenting|présentation|presentación|presentacion|präsentation|presentazione|apresentação|apresentacao|presentatie)/i;
 
 const meetingCode = location.pathname.replace(/^\//, '').split(/[/?#]/)[0];
 const storageKey = `meet-arrival:${meetingCode}`;
@@ -30,19 +36,26 @@ const storageKey = `meet-arrival:${meetingCode}`;
 const state = {
   seen: null,    // Set of every participant ID seen since you joined (null = not joined yet)
   arrivals: [],  // participant IDs that joined after you, in arrival order
-  bots: new Set(), // arrivals identified as bots/recorders
+  ignored: new Set(), // arrivals that are not people (bots/recorders, screen shares)
   nextId: null,  // first person (non-bot) who joined after you
   lastId: null,  // most recent person (non-bot) who joined after you
 };
 
 function recompute() {
-  const people = state.arrivals.filter((id) => !state.bots.has(id));
+  const people = state.arrivals.filter((id) => !state.ignored.has(id));
   state.nextId = people[0] ?? null;
   state.lastId = people[people.length - 1] ?? null;
 }
 
-function isBotTile(tile) {
-  return BOT_NAME_PATTERN.test(tile.textContent || '');
+function tileText(tile) {
+  const labels = [tile, ...tile.querySelectorAll('[aria-label]')]
+    .map((el) => el.getAttribute('aria-label') || '');
+  return [tile.textContent || '', ...labels].join(' ');
+}
+
+function isNonPersonTile(tile) {
+  const text = tileText(tile);
+  return BOT_NAME_PATTERN.test(text) || PRESENTATION_PATTERN.test(text);
 }
 
 let settling = false;
@@ -64,7 +77,8 @@ function load() {
     if (saved && isStringArray(saved.seen)) {
       state.seen = new Set(saved.seen);
       if (isStringArray(saved.arrivals)) state.arrivals = saved.arrivals;
-      if (isStringArray(saved.bots)) state.bots = new Set(saved.bots);
+      const ignored = saved.ignored ?? saved.bots; // "bots" = older saved format
+      if (isStringArray(ignored)) state.ignored = new Set(ignored);
       recompute();
     }
   } catch (e) {
@@ -76,7 +90,7 @@ function save() {
   try {
     sessionStorage.setItem(
       storageKey,
-      JSON.stringify({ seen: [...state.seen], arrivals: state.arrivals, bots: [...state.bots] })
+      JSON.stringify({ seen: [...state.seen], arrivals: state.arrivals, ignored: [...state.ignored] })
     );
   } catch (e) {
     console.warn('[meet-arrival] could not save state', e);
@@ -148,12 +162,13 @@ function update() {
     changed = true;
   }
 
-  // Bot names may render after the tile appears, so keep checking arrivals' tiles.
+  // Bot names / presentation labels may render after the tile appears,
+  // so keep checking arrivals' tiles.
   for (const tile of document.querySelectorAll(TILE_SELECTOR)) {
     const id = tile.getAttribute('data-participant-id');
-    if (!id || state.bots.has(id) || !state.arrivals.includes(id)) continue;
-    if (isBotTile(tile)) {
-      state.bots.add(id);
+    if (!id || state.ignored.has(id) || !state.arrivals.includes(id)) continue;
+    if (isNonPersonTile(tile)) {
+      state.ignored.add(id);
       changed = true;
     }
   }
