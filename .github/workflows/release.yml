@@ -1,0 +1,124 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Semver bump to release
+        type: choice
+        required: true
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - run: npm ci
+
+      - name: Bump version, commit and tag
+        id: bump
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          npm version "${{ inputs.bump }}" -m "release: v%s"
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          git push --follow-tags
+
+      - name: Build both targets
+        run: node scripts/build.mjs --target all --version "${{ steps.bump.outputs.version }}" --out dist
+
+      - name: Package Chrome zip
+        run: |
+          VERSION="${{ steps.bump.outputs.version }}"
+          (cd dist/chrome && zip -r "../../meet-next-arrival-ext-chrome-$VERSION.zip" .)
+
+      - name: Create release and attach Chrome zip
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.bump.outputs.version }}"
+          gh release create "v$VERSION" \
+            --title "v$VERSION" \
+            --notes "Automated release v$VERSION. Chrome: load-unpacked zip. Firefox: signed .xpi (auto-update)." \
+            "meet-next-arrival-ext-chrome-$VERSION.zip"
+
+      - name: Sign Firefox (AMO, unlisted)
+        id: sign
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          set +e
+          VERSION="${{ steps.bump.outputs.version }}"
+          npx web-ext sign \
+            --source-dir dist/firefox \
+            --channel unlisted \
+            --timeout 600000 \
+            --api-key "$AMO_JWT_ISSUER" \
+            --api-secret "$AMO_JWT_SECRET" \
+            --artifacts-dir web-ext-artifacts > sign.log 2>&1
+          CODE=$?
+          cat sign.log
+          if [ "$CODE" -eq 0 ]; then
+            cp "$(ls web-ext-artifacts/*.xpi | head -n1)" "meet-next-arrival-ext-$VERSION.xpi"
+            echo "ff_status=signed" >> "$GITHUB_OUTPUT"
+          elif grep -q "Approval: timeout" sign.log; then
+            echo "ff_status=review" >> "$GITHUB_OUTPUT"
+          else
+            echo "ff_status=failed" >> "$GITHUB_OUTPUT"
+          fi
+          exit 0
+
+      - name: Attach Firefox xpi and publish updates.json
+        if: steps.sign.outputs.ff_status == 'signed'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.bump.outputs.version }}"
+          gh release upload "v$VERSION" "meet-next-arrival-ext-$VERSION.xpi"
+          node scripts/make-updates-json.mjs --version "$VERSION" --out docs/updates.json
+          git pull --rebase origin main
+          git add docs/updates.json
+          git commit -m "chore: updates.json for v$VERSION"
+          git push
+
+      - name: Notify Slack
+        if: always() && steps.create.outcome == 'success'
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          VERSION="${{ steps.bump.outputs.version }}"
+          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/v$VERSION"
+          case "${{ steps.sign.outputs.ff_status }}" in
+            signed) FF="✅ Firefox signé & auto-update live" ;;
+            review) FF="⏳ Firefox en revue AMO — lancer finalize-firefox quand approuvé" ;;
+            *)      FF="❌ Signature Firefox échouée (voir logs) — Chrome est publié" ;;
+          esac
+          TEXT=$(printf '*Meet Next Arrival v%s* publié\n• Release: %s\n• Chrome: meet-next-arrival-ext-chrome-%s.zip (load unpacked)\n• %s' \
+            "$VERSION" "$RELEASE_URL" "$VERSION" "$FF")
+          jq -n --arg t "$TEXT" '{text: $t}' | \
+            curl -sS -X POST -H 'Content-type: application/json' --data @- "$SLACK_WEBHOOK_URL"
+
+      - name: Fail job if Firefox signing hard-failed
+        if: always()
+        run: |
+          if [ "${{ steps.sign.outputs.ff_status }}" = "failed" ]; then
+            echo "::error::web-ext sign failed (not a review timeout). See 'Sign Firefox' logs."
+            exit 1
+          fi
