@@ -36,4 +36,6 @@ Chrome has **no auto-update** for this method: to update, download the new zip a
 
 ## Develop & release
 
-See [`docs/superpowers/specs/2026-12-08-release-design.md`](docs/superpowers/specs/2026-12-08-release-design.md) for the design, and the release workflow under [`.github/workflows/`](.github/workflows/). A release is cut by dispatching the **release** workflow with a semver bump (major / minor / patch).
+Source lives in `src/` with per-browser manifest fragments (`manifest.base.json`, `manifest.chrome.json`, `manifest.firefox.json`); `scripts/build.mjs` composes `dist/chrome` and `dist/firefox`. Tests: `npm test`.
+
+A release is cut by dispatching the **release** workflow (`.github/workflows/release.yml`) with a semver bump (major / minor / patch): it bumps the version, builds both targets, signs Firefox on AMO, publishes a GitHub Release with both artifacts, updates `docs/updates.json` (Firefox auto-update), and posts to Slack.
