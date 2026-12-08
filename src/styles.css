@@ -1,0 +1,30 @@
+[data-participant-id] {
+  position: relative;
+}
+
+.meet-arrival-badges {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 10;
+  display: flex;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.meet-arrival-badge {
+  padding: 2px 8px;
+  border-radius: 12px;
+  color: #fff;
+  font: 700 12px/20px "Google Sans", Roboto, sans-serif;
+  letter-spacing: 0.5px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.meet-arrival-badge--next {
+  background: #1a73e8;
+}
+
+.meet-arrival-badge--last {
+  background: #d93025;
+}

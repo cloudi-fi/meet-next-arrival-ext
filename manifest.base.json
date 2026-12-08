@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Meet Next Arrival",
+  "description": "Shows NEXT and LAST badges on the first and most recent participants who joined a Google Meet call after you.",
+  "content_scripts": [
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["content.js"],
+      "css": ["styles.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

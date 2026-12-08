@@ -1,0 +1,12 @@
+{
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "meet-next-arrival@extensions.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      },
+      "update_url": "https://cloudi-fi.github.io/meet-next-arrival-ext/updates.json"
+    }
+  }
+}
