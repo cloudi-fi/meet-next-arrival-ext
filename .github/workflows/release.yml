@@ -11,6 +11,11 @@ on:
           - patch
           - minor
           - major
+      dry_run:
+        description: Dry run — build & package only, no bump push, no AMO sign, no release, no Slack
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -34,10 +39,16 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          npm version "${{ inputs.bump }}" -m "release: v%s"
-          VERSION=$(node -p "require('./package.json').version")
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm version "${{ inputs.bump }}" --no-git-tag-version > /dev/null
+            VERSION=$(node -p "require('./package.json').version")
+            echo "DRY-RUN: would release v$VERSION (no commit, tag or push)"
+          else
+            npm version "${{ inputs.bump }}" -m "release: v%s"
+            VERSION=$(node -p "require('./package.json').version")
+            git push --follow-tags
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          git push --follow-tags
 
       - name: Build both targets
         run: node scripts/build.mjs --target all --version "${{ steps.bump.outputs.version }}" --out dist
@@ -47,8 +58,36 @@ jobs:
           VERSION="${{ steps.bump.outputs.version }}"
           (cd dist/chrome && zip -r "../../meet-next-arrival-ext-chrome-$VERSION.zip" .)
 
+      - name: Dry-run — package Firefox (unsigned) and collect artifacts
+        if: inputs.dry_run == true
+        run: |
+          npx web-ext build --source-dir dist/firefox --artifacts-dir web-ext-artifacts --overwrite-dest
+          ls -la dist web-ext-artifacts
+
+      - name: Dry-run — upload build artifacts
+        if: inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: meet-next-arrival-ext-dryrun-${{ steps.bump.outputs.version }}
+          path: |
+            meet-next-arrival-ext-chrome-${{ steps.bump.outputs.version }}.zip
+            web-ext-artifacts/*.zip
+
+      - name: Dry-run — summary
+        if: inputs.dry_run == true
+        run: |
+          VERSION="${{ steps.bump.outputs.version }}"
+          {
+            echo "## Dry-run v$VERSION"
+            echo ""
+            echo "Built & packaged Chrome + Firefox (unsigned) on the runner."
+            echo "Skipped: bump push, AMO sign, release, updates.json publish, Slack."
+            echo "Artifacts are attached to this run for inspection."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Create release and attach Chrome zip
         id: create
+        if: inputs.dry_run != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -60,6 +99,7 @@ jobs:
 
       - name: Sign Firefox (AMO, unlisted)
         id: sign
+        if: inputs.dry_run != true
         env:
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
