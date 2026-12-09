@@ -5,7 +5,9 @@ A browser extension for Google Meet that adds badges to participant tiles:
 - **NEXT** (blue): the first person who joined the call after you
 - **LAST** (red): the most recent person who joined the call after you
 
-Recorder/notetaker bots (Claap, Fireflies, Otter, Fathom, tl;dv, Read.ai, anything named "Notetaker") are ignored and never get a badge. Everything runs locally in your browser: no permissions, no data sent anywhere.
+Recorder/notetaker bots (Claap, Fireflies, Otter, Fathom, tl;dv, Read.ai, anything named "Notetaker") are ignored and never get a badge. Screen shares are ignored too: Meet shows a presentation as its own tile, recognised by its label (e.g. "Alice (Presentation)"); if your Meet language isn't covered, add its word to `PRESENTATION_PATTERN` in `src/content.js`.
+
+Everything runs locally in your browser: no permissions, no data sent anywhere.
 
 Available for **Chrome** and **Firefox** from the same source. Grab the latest build from the releases page:
 
